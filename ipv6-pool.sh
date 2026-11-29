@@ -538,30 +538,32 @@ remove_udp_nat() {
 }
 
 apply_udp_nat_nft() {
-    local native_ip=$1 spec script=''
+    local native_ip=$1 spec script='' dnat_kw
     has nft || return 1
     if nft list table ip6 "$NFT_TABLE" >/dev/null 2>&1; then
         nft delete table ip6 "$NFT_TABLE" >/dev/null 2>&1 || return 1
     fi
-    script=$'table ip6 '"$NFT_TABLE"$' {\n'
-    script+=$'    chain prerouting {\n'
-    script+=$'        type nat hook prerouting priority -90; policy accept;\n'
-    script+="        ip6 daddr $native_ip return"$'\n'
-    for spec in "${udp_ports[@]}"; do
-        script+="        iifname \"$device\" ip6 daddr $prefix::/64 udp dport $spec dnat to $native_ip"$'\n'
-    done
-    script+=$'    }\n'
-    script+=$'}\n'
-    if ! printf '%s' "$script" | nft -f - >/dev/null 2>&1; then
+    for dnat_kw in 'dnat to' 'dnat'; do
+        script=$'table ip6 '"$NFT_TABLE"$' {\n'
+        script+=$'    chain prerouting {\n'
+        script+=$'        type nat hook prerouting priority -90; policy accept;\n'
+        script+="        ip6 daddr $native_ip return"$'\n'
+        for spec in "${udp_ports[@]}"; do
+            script+="        iifname \"$device\" ip6 daddr $prefix::/64 udp dport $spec $dnat_kw $native_ip"$'\n'
+        done
+        script+=$'    }\n'
+        script+=$'}\n'
+        if printf '%s' "$script" | nft -f - >/dev/null 2>&1; then
+            if has ip6tables && ip6tables -t nat -S "$IP6T_CHAIN" >/dev/null 2>&1; then
+                while ip6tables -t nat -D PREROUTING -j "$IP6T_CHAIN" >/dev/null 2>&1; do :; done
+                ip6tables -t nat -F "$IP6T_CHAIN" >/dev/null 2>&1 || true
+                ip6tables -t nat -X "$IP6T_CHAIN" >/dev/null 2>&1 || true
+            fi
+            return 0
+        fi
         nft delete table ip6 "$NFT_TABLE" >/dev/null 2>&1 || true
-        return 1
-    fi
-    if has ip6tables && ip6tables -t nat -S "$IP6T_CHAIN" >/dev/null 2>&1; then
-        while ip6tables -t nat -D PREROUTING -j "$IP6T_CHAIN" >/dev/null 2>&1; do :; done
-        ip6tables -t nat -F "$IP6T_CHAIN" >/dev/null 2>&1 || true
-        ip6tables -t nat -X "$IP6T_CHAIN" >/dev/null 2>&1 || true
-    fi
-    return 0
+    done
+    return 1
 }
 
 apply_udp_nat_ip6tables() {

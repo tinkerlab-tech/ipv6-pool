@@ -2,6 +2,7 @@
 # 通过独立的网络与挂载命名空间测试，宿主网络、启动配置和状态目录不参与。
 set -eEuo pipefail
 export LC_ALL=C
+trap 'rc=$?; if (( rc )); then printf "LIFECYCLE_EXIT arg1=%s line=%s rc=%s cmd=%s\n" "${1:-}" "$LINENO" "$rc" "$BASH_COMMAND" >&2; fi' EXIT
 trap 'printf "LIFECYCLE_FAIL line=%s rc=%s cmd=%s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 if [[ ${1:-} != --inside ]]; then
     (( EUID == 0 )) || { printf '%s\n' 'Run with sudo.' >&2; exit 1; }
@@ -185,14 +186,18 @@ grep -Fxq '8443' "$state/udp-ports.list"
 grep -Fxq '443' "$state/udp-ports.list"
 grep -Fxq '5000-6000' "$state/udp-ports.list"
 if command -v nft >/dev/null; then
-    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
-    grep -Fq 'udp dport 8443 dnat to' <<< "$nft_rules"
-    grep -Fq 'udp dport 443 dnat to' <<< "$nft_rules"
-    grep -Fq 'udp dport 5000-6000 dnat to' <<< "$nft_rules"
+    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp) || {
+        printf 'NFT_VERSION: %s\n' "$(nft -v 2>&1 || true)" >&2
+        printf 'IP6T_TEST: %s\n' "$(ip6tables -t nat -L 2>&1 || true)" >&2
+        exit 1
+    }
+    grep -Fq 'udp dport 8443 dnat' <<< "$nft_rules"
+    grep -Fq 'udp dport 443 dnat' <<< "$nft_rules"
+    grep -Fq 'udp dport 5000-6000 dnat' <<< "$nft_rules"
     nft delete table ip6 ipv6_pool_udp
     "$state/ipv6-pool.sh" --restore
     nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
-    grep -Fq 'udp dport 5000-6000 dnat to' <<< "$nft_rules"
+    grep -Fq 'udp dport 5000-6000 dnat' <<< "$nft_rules"
 fi
 if command -v ip6tables >/dev/null; then
     bash_bin=$(command -v bash)
@@ -213,7 +218,7 @@ if command -v ip6tables >/dev/null; then
     if command -v nft >/dev/null; then
         "$state/ipv6-pool.sh" --restore
         nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
-        grep -Fq 'udp dport 13411 dnat to' <<< "$nft_rules"
+        grep -Fq 'udp dport 13411 dnat' <<< "$nft_rules"
         if ip6tables -t nat -S IPV6_POOL_UDP >/dev/null 2>&1; then fail 'Stale ip6tables chain survived nft restore'; fi
     fi
 fi
