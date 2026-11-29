@@ -119,8 +119,7 @@ expand_ipv6() {
         [[ $part =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
         printf -v 'groups[index++]' '%04x' "$((16#$part))"
     done
-    local IFS=:
-    expanded=${groups[*]}
+    printf -v expanded '%s:%s:%s:%s:%s:%s:%s:%s' "${groups[@]}"
 }
 
 valid_device() { [[ $1 =~ ^[A-Za-z0-9_.-]{1,15}$ && $1 != -* ]]; }
