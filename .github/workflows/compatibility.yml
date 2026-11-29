@@ -55,19 +55,20 @@ jobs:
           PACKAGES: ${{ matrix.packages }}
           BACKEND: ${{ matrix.backend || 'systemd' }}
         run: |
-          docker run --rm --privileged --volume "$GITHUB_WORKSPACE:/work:ro" \
+          set -o pipefail
+          if ! docker run --rm --privileged --volume "$GITHUB_WORKSPACE:/work:ro" \
             --env PACKAGES --env BACKEND "$IMAGE" sh -euc '
               case "$PACKAGES" in
                 apt)
                   . /etc/os-release
-                  set --
+                  set -- -o Acquire::Retries=5
                   if [ "${VERSION_CODENAME:-}" = buster ]; then
                     printf "%s\n" "deb http://archive.debian.org/debian buster main" > /tmp/ipv6-pool.list
-                    set -- -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false
+                    set -- "$@" -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false
                   elif [ "${VERSION_CODENAME:-}" = bullseye ]; then
                     # Use the signed main repo for the Debian 11 fixture.
                     printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /tmp/ipv6-pool.list
-                    set -- -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=-
+                    set -- "$@" -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=-
                   fi
                   apt-get "$@" -qq update
                   DEBIAN_FRONTEND=noninteractive apt-get "$@" -yq install --no-install-recommends \
@@ -113,7 +114,11 @@ jobs:
               cd /work
               bash tests/lifecycle.sh "$BACKEND"
               if [ "$BACKEND" != openrc ]; then bash tests/lifecycle.sh rc.local; fi
-            '
+            ' 2>&1 | tee /tmp/ci.log; then
+            summary=$(tail -n 25 /tmp/ci.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/ | /g')
+            printf '::error::%s\n' "$summary"
+            exit 1
+          fi
 
   systemd:
     name: Ubuntu 24.04 / real systemd

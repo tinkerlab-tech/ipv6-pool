@@ -181,12 +181,12 @@ grep -Fxq '8443' "$state/udp-ports.list"
 grep -Fxq '443' "$state/udp-ports.list"
 grep -Fxq '5000-6000' "$state/udp-ports.list"
 if command -v nft >/dev/null; then
-    nft list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 8443 dnat to'
-    nft list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 443 dnat to'
-    nft list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 5000-6000 dnat to'
+    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 8443 dnat to'
+    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 443 dnat to'
+    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 5000-6000 dnat to'
     nft delete table ip6 ipv6_pool_udp
     "$state/ipv6-pool.sh" --restore
-    nft list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 5000-6000 dnat to'
+    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 5000-6000 dnat to'
 fi
 if command -v ip6tables >/dev/null; then
     bash_bin=$(command -v bash)
@@ -205,7 +205,7 @@ if command -v ip6tables >/dev/null; then
     rm -rf /run/ip6t-bin
     if command -v nft >/dev/null; then
         "$state/ipv6-pool.sh" --restore
-        nft list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 13411 dnat to'
+        nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 13411 dnat to'
         if ip6tables -t nat -S IPV6_POOL_UDP >/dev/null 2>&1; then fail 'Stale ip6tables chain survived nft restore'; fi
     fi
 fi
