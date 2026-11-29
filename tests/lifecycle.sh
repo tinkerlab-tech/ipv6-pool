@@ -2,6 +2,7 @@
 # 通过独立的网络与挂载命名空间测试，宿主网络、启动配置和状态目录不参与。
 set -euo pipefail
 export LC_ALL=C
+trap 'printf "LIFECYCLE_FAIL line=%s rc=%s cmd=%s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 if [[ ${1:-} != --inside ]]; then
     (( EUID == 0 )) || { printf '%s\n' 'Run with sudo.' >&2; exit 1; }
     if unshare --help 2>&1 | grep -Fq -- '--propagation'; then
@@ -24,12 +25,13 @@ mkdir -p /run/bin
 ln -s "$awk_bin" /run/bin/awk
 export PATH=/run/bin:$PATH
 show_logs() {
-    local log
+    local rc=$1 line=$2 cmd=$3 log
     for log in /run/{rejected,first,reused,shuffle,removed,subnet48}; do
         if [[ -f $log ]]; then printf '\n%s\n' "$log" >&2; cat "$log" >&2; fi
     done
+    printf '\nLIFECYCLE_FAIL backend=%s line=%s rc=%s cmd=%s\n' "$backend" "$line" "$rc" "$cmd" >&2
 }
-trap show_logs ERR
+trap 'show_logs "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
 state=/var/lib/ipv6-pool
 dev=ipv6net
