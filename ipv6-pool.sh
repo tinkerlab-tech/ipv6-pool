@@ -794,7 +794,7 @@ decode_base64() {
     payload=${payload//_/$slash}
     [[ $payload =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || return 1
     if [[ $payload != *=* ]]; then
-        case $(("${#payload}" % 4)) in
+        case $(( ${#payload} % 4 )) in
             1) return 1 ;;
             2) payload+='==' ;;
             3) payload+='=' ;;
