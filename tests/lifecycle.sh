@@ -22,13 +22,14 @@ mount -t tmpfs tmpfs /var/lib
 mkdir -p /run/bin
 ln -s "$awk_bin" /run/bin/awk
 export PATH=/run/bin:$PATH
+exec 3>&2
 show_logs() {
     local rc=$1 line=$2 cmd=$3 log
     (( rc )) || return 0
     for log in /run/{rejected,first,reused,shuffle,removed,subnet48}; do
-        if [[ -f $log ]]; then printf '\n%s\n' "$log" >&2; cat "$log" >&2; fi
+        if [[ -f $log ]]; then printf '\n%s\n' "$log" >&3; cat "$log" >&3; fi
     done
-    printf '\nLIFECYCLE_FAIL backend=%s line=%s rc=%s cmd=%s\n' "$backend" "$line" "$rc" "$cmd" >&2
+    printf '\nLIFECYCLE_FAIL backend=%s line=%s rc=%s cmd=%s\n' "$backend" "$line" "$rc" "$cmd" >&3
 }
 trap - ERR
 trap 'show_logs "$?" "$LINENO" "$BASH_COMMAND"' EXIT
@@ -39,9 +40,9 @@ native=2402:1920::2
 unit=/etc/systemd/system/ipv6-pool-restore.service
 hook=/etc/local.d/ipv6-pool-restore.start
 
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+fail() { printf '%s\n' "$*" >&3; exit 1; }
 test_ip() { ip -o -6 addr show dev "$dev" to "$1/$2" | grep -q inet6; }
-run() { printf '%s\n' "$@" | bash "$script"; }
+run() { printf '%s\n' "$@" | bash "$script" 3>&-; }
 
 case $backend in
     rc.local)
@@ -183,12 +184,7 @@ grep -Fxq '8443' "$state/udp-ports.list"
 grep -Fxq '443' "$state/udp-ports.list"
 grep -Fxq '5000-6000' "$state/udp-ports.list"
 if command -v nft >/dev/null; then
-    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp) || {
-        printf 'NFT_VER=%s\n' "$(nft -v 2>&1 || true)" >&2
-        printf 'table ip6 t2 { chain p { type nat hook prerouting priority -90; policy accept; ip6 daddr %s return; iifname "%s" ip6 daddr 2402:1920::/64 udp dport 8443 dnat %s; } }\n' "$native" "$dev" "$native" > /run/t2.nft
-        printf 'NFT_FILE_TRY=%s\n' "$(nft -f /run/t2.nft 2>&1 || true)" >&2
-        exit 1
-    }
+    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
     grep -Fq 'udp dport 8443 dnat' <<< "$nft_rules"
     grep -Fq 'udp dport 443 dnat' <<< "$nft_rules"
     grep -Fq 'udp dport 5000-6000 dnat' <<< "$nft_rules"
