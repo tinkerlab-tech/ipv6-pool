@@ -1346,6 +1346,12 @@ main() {
     esac
     (( EUID == 0 )) || die '请使用 root 权限运行。'
     [[ ${OSTYPE:-} == linux* || $(uname -s 2>/dev/null) == Linux ]] || die '此脚本仅支持 Linux 系统。'
+    local kernel_rel
+    kernel_rel=$(uname -r 2>/dev/null) || kernel_rel=''
+    if [[ $kernel_rel =~ ^([0-9]+)\.([0-9]+) ]] &&
+        (( 10#${BASH_REMATCH[1]} < 3 || (10#${BASH_REMATCH[1]} == 3 && 10#${BASH_REMATCH[2]} < 10) )); then
+        die "当前 Linux 内核版本（$kernel_rel）过旧，需 3.10 及以上内核（不支持 OpenVZ 6 等 2.6 内核）。"
+    fi
     if [[ ! -f ${BASH_SOURCE[0]} ]]; then
         die '请先将脚本保存到本地文件再运行（例如 curl -fL ... -o v6.sh && bash v6.sh），不支持通过管道直接执行。'
     fi

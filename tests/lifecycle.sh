@@ -2,16 +2,10 @@
 # 通过独立的网络与挂载命名空间测试，宿主网络、启动配置和状态目录不参与。
 set -eEuo pipefail
 export LC_ALL=C
-trap 'rc=$?; if (( rc )); then printf "LIFECYCLE_EXIT arg1=%s line=%s rc=%s cmd=%s\n" "${1:-}" "$LINENO" "$rc" "$BASH_COMMAND" >&2; fi' EXIT
 trap 'printf "LIFECYCLE_FAIL line=%s rc=%s cmd=%s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 if [[ ${1:-} != --inside ]]; then
     (( EUID == 0 )) || { printf '%s\n' 'Run with sudo.' >&2; exit 1; }
-    if ! unshare --mount --net bash "$0" --inside "${1:-rc.local}"; then
-        rc=$?
-        printf 'UNSHARE_FAIL rc=%s ver=%s\n' "$rc" "$(unshare --version 2>&1 || true)" >&2
-        unshare --mount --net bash -x "$0" --inside "${1:-rc.local}" || true
-        exit "$rc"
-    fi
+    unshare --mount --net bash "$0" --inside "${1:-rc.local}"
     exit 0
 fi
 backend=$2
@@ -187,12 +181,7 @@ grep -Fxq '8443' "$state/udp-ports.list"
 grep -Fxq '443' "$state/udp-ports.list"
 grep -Fxq '5000-6000' "$state/udp-ports.list"
 if command -v nft >/dev/null; then
-    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp) || {
-        printf 'NFT_VERSION: %s\n' "$(nft -v 2>&1 || true)" >&2
-        printf 'NFT_TEST: %s\n' "$(printf 'table ip6 t { chain p { type nat hook prerouting priority -90; policy accept; ip6 daddr %s return; iifname "%s" ip6 daddr 2402:1920::/64 udp dport 8443 dnat %s; } }\n' "$native" "$dev" "$native" | nft -f - 2>&1 || true)" >&2
-        printf 'IP6T_TEST: %s\n' "$(ip6tables -V 2>&1 || true) | $(ip6tables -t nat -L 2>&1 || true)" >&2
-        exit 1
-    }
+    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
     grep -Fq 'udp dport 8443 dnat' <<< "$nft_rules"
     grep -Fq 'udp dport 443 dnat' <<< "$nft_rules"
     grep -Fq 'udp dport 5000-6000 dnat' <<< "$nft_rules"
@@ -212,12 +201,7 @@ if command -v ip6tables >/dev/null; then
     printf '%s\n' 2 'hysteria2://secret@example.test:13411?obfs=salamander&obfs-password=abc#HY2' 0 |
         PATH=/run/ip6t-bin "$bash_bin" "$script" > /run/reused 2>&1
     grep -Fxq '13411' "$state/udp-ports.list"
-    ip6tables -t nat -C PREROUTING -j IPV6_POOL_UDP || {
-        printf 'IP6T_VER: %s\n' "$(ip6tables -V 2>&1 || true)" >&2
-        printf 'IP6T_NAT_TEST: %s\n' "$(ip6tables -t nat -L 2>&1 || true)" >&2
-        cat /run/reused >&2
-        exit 1
-    }
+    ip6tables -t nat -C PREROUTING -j IPV6_POOL_UDP
     ip6t_rules=$(ip6tables -t nat -S IPV6_POOL_UDP)
     grep -Fq -- '--dport 13411 -j DNAT' <<< "$ip6t_rules"
     grep -Fq -- '--dport 5000:6000 -j DNAT' <<< "$ip6t_rules"
@@ -495,9 +479,18 @@ CURL
     run 5 > /run/removed
     rm -f /run/bin/curl /run/curl.mode /run/curl.first_new
 
-    # 启动期不兼容系统拦截检查：管道执行与旧版 iproute2。
+    # 启动期不兼容系统拦截检查：管道执行、2.6 旧内核与旧版 iproute2。
     if bash < "$script" > /run/rejected 2>&1; then fail 'Piped execution should fail at startup'; fi
     grep -Fq '不支持通过管道直接执行' /run/rejected
+    cat > /run/bin/uname <<'OLDUNAME'
+#!/bin/sh
+if [ "$1" = '-r' ]; then printf '%s\n' '2.6.32-042stab145.3'; exit 0; fi
+printf '%s\n' 'Linux'
+OLDUNAME
+    chmod +x /run/bin/uname
+    if bash "$script" > /run/rejected 2>&1; then fail 'Old 2.6 kernel should fail at startup'; fi
+    grep -Fq '内核版本' /run/rejected
+    rm -f /run/bin/uname
     cat > /run/bin/ip <<'OLDIP'
 #!/bin/sh
 if [ "$1" = '-V' ]; then printf '%s\n' 'ip utility, iproute2-ss111117'; exit 0; fi
