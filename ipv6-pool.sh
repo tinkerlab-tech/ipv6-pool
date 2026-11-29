@@ -538,7 +538,7 @@ remove_udp_nat() {
 }
 
 apply_udp_nat_nft() {
-    local native_ip=$1 spec script='' dnat_kw
+    local native_ip=$1 spec script='' dnat_kw nft_file="$STATE/udp-nat.nft"
     has nft || return 1
     if nft list table ip6 "$NFT_TABLE" >/dev/null 2>&1; then
         nft delete table ip6 "$NFT_TABLE" >/dev/null 2>&1 || return 1
@@ -553,7 +553,8 @@ apply_udp_nat_nft() {
         done
         script+=$'    }\n'
         script+=$'}\n'
-        if printf '%s' "$script" | nft -f - >/dev/null 2>&1; then
+        if printf '%s' "$script" > "$nft_file" && nft -f "$nft_file" >/dev/null 2>&1; then
+            rm -f "$nft_file"
             if has ip6tables && ip6tables -t nat -S "$IP6T_CHAIN" >/dev/null 2>&1; then
                 while ip6tables -t nat -D PREROUTING -j "$IP6T_CHAIN" >/dev/null 2>&1; do :; done
                 ip6tables -t nat -F "$IP6T_CHAIN" >/dev/null 2>&1 || true
@@ -561,6 +562,7 @@ apply_udp_nat_nft() {
             fi
             return 0
         fi
+        rm -f "$nft_file"
         nft delete table ip6 "$NFT_TABLE" >/dev/null 2>&1 || true
     done
     return 1
@@ -1294,7 +1296,7 @@ cleanup() {
     remove_udp_nat
     remove_boot || return 1
     local path
-    for path in "$OWNED" "$IPS" "$PROOFS" "$PENDING" "$TRANSITION" "$UDP_PORTS" "$CONFIG" "$PROTECTED" "$NODES" "$RUNNER" "$STATE/rc-local.mode"; do
+    for path in "$OWNED" "$IPS" "$PROOFS" "$PENDING" "$TRANSITION" "$UDP_PORTS" "$STATE/udp-nat.nft" "$CONFIG" "$PROTECTED" "$NODES" "$RUNNER" "$STATE/rc-local.mode"; do
         rm -f "$path" "$path.new" || return 1
     done
     rmdir "$STATE" || return 1
@@ -1377,7 +1379,7 @@ main() {
     fi
     exec 9< "$STATE" || die '无法打开状态目录。'
     flock -n 9 || die '已有另一个实例在操作地址池。'
-    for file in "$CONFIG" "$PROTECTED" "$IPS" "$OWNED" "$PROOFS" "$PENDING" "$TRANSITION" "$UDP_PORTS" "$NODES" "$RUNNER" "$STATE/rc-local.mode"; do
+    for file in "$CONFIG" "$PROTECTED" "$IPS" "$OWNED" "$PROOFS" "$PENDING" "$TRANSITION" "$UDP_PORTS" "$STATE/udp-nat.nft" "$NODES" "$RUNNER" "$STATE/rc-local.mode"; do
         [[ ! -L $file && ! -L $file.new && ( ! -e $file || ( -f $file && -O $file ) ) &&
             ( ! -e $file.new || ( -f $file.new && -O $file.new ) ) ]] || die "状态文件不安全：$file"
     done

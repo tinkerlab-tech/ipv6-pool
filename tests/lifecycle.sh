@@ -5,14 +5,7 @@ export LC_ALL=C
 trap 'printf "LIFECYCLE_FAIL line=%s rc=%s cmd=%s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 if [[ ${1:-} != --inside ]]; then
     (( EUID == 0 )) || { printf '%s\n' 'Run with sudo.' >&2; exit 1; }
-    rc=0
-    unshare --mount --net -- bash "$0" --inside "${1:-rc.local}" || rc=$?
-    if (( rc )); then
-        printf 'OUTER_UNSHARE_FAIL rc=%s ver=%s\n' "$rc" "$(unshare --version 2>&1 || true)" >&2
-        unshare --mount --net -- echo 'UNSHARE_ECHO_OK' >&2 || printf 'UNSHARE_ECHO_RC=%s\n' "$?" >&2
-        unshare --mount --net -- bash -x "$0" --inside "${1:-rc.local}" 2>&1 | tail -n 18 >&2 || true
-        exit "$rc"
-    fi
+    unshare --mount --net -- bash "$0" --inside "${1:-rc.local}"
     exit 0
 fi
 backend=$2
@@ -31,12 +24,14 @@ ln -s "$awk_bin" /run/bin/awk
 export PATH=/run/bin:$PATH
 show_logs() {
     local rc=$1 line=$2 cmd=$3 log
+    (( rc )) || return 0
     for log in /run/{rejected,first,reused,shuffle,removed,subnet48}; do
         if [[ -f $log ]]; then printf '\n%s\n' "$log" >&2; cat "$log" >&2; fi
     done
     printf '\nLIFECYCLE_FAIL backend=%s line=%s rc=%s cmd=%s\n' "$backend" "$line" "$rc" "$cmd" >&2
 }
-trap 'show_logs "$?" "$LINENO" "$BASH_COMMAND"' ERR
+trap - ERR
+trap 'show_logs "$?" "$LINENO" "$BASH_COMMAND"' EXIT
 
 state=/var/lib/ipv6-pool
 dev=ipv6net
@@ -190,9 +185,8 @@ grep -Fxq '5000-6000' "$state/udp-ports.list"
 if command -v nft >/dev/null; then
     nft_rules=$(nft -nn list table ip6 ipv6_pool_udp) || {
         printf 'NFT_VER=%s\n' "$(nft -v 2>&1 || true)" >&2
-        printf 'NFT_TRY_TO=%s\n' "$(printf 'table ip6 t1 { chain p { type nat hook prerouting priority -90; policy accept; ip6 daddr %s return; iifname "%s" ip6 daddr 2402:1920::/64 udp dport 8443 dnat to %s; } }\n' "$native" "$dev" "$native" | nft -f - 2>&1 || true)" >&2
-        printf 'NFT_TRY_BARE=%s\n' "$(printf 'table ip6 t2 { chain p { type nat hook prerouting priority -90; policy accept; ip6 daddr %s return; iifname "%s" ip6 daddr 2402:1920::/64 udp dport 8443 dnat %s; } }\n' "$native" "$dev" "$native" | nft -f - 2>&1 || true)" >&2
-        printf 'IP6T_TRY=%s | %s\n' "$(ip6tables -V 2>&1 || true)" "$(ip6tables -t nat -L 2>&1 || true)" >&2
+        printf 'table ip6 t2 { chain p { type nat hook prerouting priority -90; policy accept; ip6 daddr %s return; iifname "%s" ip6 daddr 2402:1920::/64 udp dport 8443 dnat %s; } }\n' "$native" "$dev" "$native" > /run/t2.nft
+        printf 'NFT_FILE_TRY=%s\n' "$(nft -f /run/t2.nft 2>&1 || true)" >&2
         exit 1
     }
     grep -Fq 'udp dport 8443 dnat' <<< "$nft_rules"
@@ -203,7 +197,7 @@ if command -v nft >/dev/null; then
     nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
     grep -Fq 'udp dport 5000-6000 dnat' <<< "$nft_rules"
 fi
-if command -v ip6tables >/dev/null; then
+if command -v ip6tables >/dev/null && ip6tables -t nat -L >/dev/null 2>&1; then
     bash_bin=$(command -v bash)
     mkdir -p /run/ip6t-bin
     for tool in bash ip flock awk grep od base64 tr chmod cp mv rm mkdir rmdir cat sleep uname ip6tables systemctl rc-update; do
@@ -398,7 +392,7 @@ MV
     ip -6 route add default dev "$dev"
     unshare --net bash -c 'touch /run/peer.ready; exec sleep 120' &
     peer_pid=$!
-    trap 'kill "$peer_pid" 2>/dev/null || :; wait "$peer_pid" 2>/dev/null || :' EXIT
+    trap 'rc=$?; kill "$peer_pid" 2>/dev/null || :; wait "$peer_pid" 2>/dev/null || :; show_logs "$rc" "$LINENO" "$BASH_COMMAND"' EXIT
     for _attempt in {1..30}; do
         if [[ -e /run/peer.ready ]]; then break; fi
         sleep 0.05
