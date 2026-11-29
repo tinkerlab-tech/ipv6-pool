@@ -25,14 +25,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {name: Ubuntu 18.04, image: 'ubuntu:18.04', arch: amd64, packages: apt}
           - {name: Ubuntu 20.04, image: 'ubuntu:20.04', arch: amd64, packages: apt}
           - {name: Ubuntu 22.04, image: 'ubuntu:22.04', arch: amd64, packages: apt}
           - {name: Ubuntu 24.04, image: 'ubuntu:24.04', arch: amd64, packages: apt}
           - {name: Ubuntu 26.04, image: 'ubuntu:26.04', arch: amd64, packages: apt}
           - {name: Ubuntu 24.04, image: 'ubuntu:24.04', arch: arm64, runner: ubuntu-24.04-arm, packages: apt}
+          - {name: Debian 10, image: 'debian:10', arch: amd64, packages: apt}
           - {name: Debian 11, image: 'debian:11', arch: amd64, packages: apt}
           - {name: Debian 12, image: 'debian:12', arch: amd64, packages: apt}
           - {name: Debian 13, image: 'debian:13', arch: amd64, packages: apt}
+          - {name: CentOS 7.6, image: 'centos:centos7.6.1810', arch: amd64, packages: yum_c76}
+          - {name: CentOS 7.9, image: 'centos:centos7.9.2009', arch: amd64, packages: yum_c79}
+          - {name: CentOS Stream 8, image: 'quay.io/centos/centos:stream8', arch: amd64, packages: dnf_s8}
           - {name: AlmaLinux 8, image: 'almalinux:8', arch: amd64, packages: dnf}
           - {name: AlmaLinux 9, image: 'almalinux:9', arch: amd64, packages: dnf}
           - {name: Rocky Linux 8, image: 'rockylinux/rockylinux:8', arch: amd64, packages: dnf}
@@ -56,7 +61,10 @@ jobs:
                 apt)
                   . /etc/os-release
                   set --
-                  if [ "${VERSION_CODENAME:-}" = bullseye ]; then
+                  if [ "${VERSION_CODENAME:-}" = buster ]; then
+                    printf "%s\n" "deb http://archive.debian.org/debian buster main" > /tmp/ipv6-pool.list
+                    set -- -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false
+                  elif [ "${VERSION_CODENAME:-}" = bullseye ]; then
                     # Use the signed main repo for the Debian 11 fixture.
                     printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /tmp/ipv6-pool.list
                     set -- -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=-
@@ -64,6 +72,31 @@ jobs:
                   apt-get "$@" -qq update
                   DEBIAN_FRONTEND=noninteractive apt-get "$@" -yq install --no-install-recommends \
                     bash iproute2 util-linux coreutils grep mawk diffutils python3 jq nftables iptables
+                  ;;
+                yum_c76)
+                  rm -f /etc/yum.repos.d/CentOS-*.repo
+                  printf "%s\n" \
+                    "[base]" "name=CentOS-7.6.1810 - Base" \
+                    "baseurl=http://vault.centos.org/7.6.1810/os/\$basearch/" \
+                    "gpgcheck=1" "gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7" \
+                    > /etc/yum.repos.d/CentOS-Base.repo
+                  yum -y install bash iproute util-linux grep gawk diffutils iptables
+                  ;;
+                yum_c79)
+                  rm -f /etc/yum.repos.d/CentOS-*.repo
+                  printf "%s\n" \
+                    "[base]" "name=CentOS-7.9.2009 - Base" \
+                    "baseurl=http://vault.centos.org/7.9.2009/os/\$basearch/" \
+                    "gpgcheck=1" "gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7" \
+                    > /etc/yum.repos.d/CentOS-Base.repo
+                  yum -y install bash iproute util-linux grep gawk diffutils python3 iptables
+                  ;;
+                dnf_s8)
+                  sed -i "s/mirror.centos.org/vault.centos.org/g" /etc/yum.repos.d/CentOS-*.repo
+                  sed -i "s/^#.*baseurl=http/baseurl=http/g" /etc/yum.repos.d/CentOS-*.repo
+                  sed -i "s/^mirrorlist=http/#mirrorlist=http/g" /etc/yum.repos.d/CentOS-*.repo
+                  dnf -y install --setopt=install_weak_deps=False \
+                    bash iproute util-linux grep gawk diffutils python3 jq nftables iptables
                   ;;
                 dnf)
                   dnf -y install --setopt=install_weak_deps=False \

@@ -818,7 +818,8 @@ if (not isinstance(profile, dict) or not isinstance(profile.get("add"), str)
         or not isinstance(profile.get("ps"), (str, type(None)))):
     sys.exit(1)
 if len(sys.argv) == 2:
-    net = profile.get("net") if isinstance(profile.get("net"), str) else ""
+    raw_net = profile.get("net")
+    net = raw_net if isinstance(raw_net, str) and re.fullmatch(r"[A-Za-z0-9_-]+", raw_net) else ""
     print("{}|{}|{}".format(profile["add"].strip("[]"), net.lower(), int(port)))
     sys.exit(0)
 name = re.sub(sys.argv[1] + r"\Z", "", profile.get("ps") or "")
@@ -846,7 +847,7 @@ for index, address in enumerate(sys.argv[2:], 1):
             then error("invalid profile") else . end |
             if ($addresses | length) == 0 then
                 (.add | sub("^\\["; "") | sub("\\]$"; "")) + "|" +
-                (.net | if type == "string" then ascii_downcase else "" end) + "|" +
+                (.net | if type == "string" and test("^[A-Za-z0-9_-]+$") then . else "" end) + "|" +
                 (.port | if type == "string" then (sub("^0+"; "") | if length == 0 then "0" else . end) else tostring end)
             else
                 if (.tls == "tls" or .tls == "reality") and ((.sni // "") == "") and ((.host // "") == "")
@@ -932,6 +933,7 @@ parse_link() {
                 return 1
             fi
             IFS='|' read -r vmess_add vmess_net vmess_port <<< "$vmess_meta"
+            vmess_net=${vmess_net,,}
             link_host=$vmess_add
             if [[ $vmess_net == kcp || $vmess_net == quic ]]; then
                 add_link_udp_ports "$vmess_port"
@@ -1341,10 +1343,18 @@ main() {
         *) die '未知参数。请使用 --help。' ;;
     esac
     (( EUID == 0 )) || die '请使用 root 权限运行。'
-    local version
+    [[ ${OSTYPE:-} == linux* || $(uname -s 2>/dev/null) == Linux ]] || die '此脚本仅支持 Linux 系统。'
+    if [[ ! -f ${BASH_SOURCE[0]} ]]; then
+        die '请先将脚本保存到本地文件再运行（例如 curl -fL ... -o v6.sh && bash v6.sh），不支持通过管道直接执行。'
+    fi
+    [[ -d /proc/sys/net/ipv6 ]] || die '当前系统内核未启用 IPv6，不支持运行此脚本。'
+    local version addr_help
     version=$(ip -V 2>&1) || version=''
     [[ $version == *iproute2* ]] ||
         die '需要完整版 iproute2。Alpine 可运行 apk add bash iproute2。'
+    addr_help=$(ip addr help 2>&1) || :
+    [[ $addr_help == *save* && $addr_help == *noprefixroute* ]] ||
+        die '当前 iproute2 版本过旧（不支持 ip addr save 或 noprefixroute），系统不兼容。'
     for command in awk grep od base64 tr chmod cp mv rm mkdir rmdir cat sleep; do
         has "$command" || die "缺少基础命令 $command。"
     done

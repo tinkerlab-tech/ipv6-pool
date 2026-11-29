@@ -4,7 +4,10 @@ set -euo pipefail
 export LC_ALL=C
 if [[ ${1:-} != --inside ]]; then
     (( EUID == 0 )) || { printf '%s\n' 'Run with sudo.' >&2; exit 1; }
-    exec unshare --mount --net --propagation private bash "$0" --inside "${1:-rc.local}"
+    if unshare --help 2>&1 | grep -Fq -- '--propagation'; then
+        exec unshare --mount --net --propagation private bash "$0" --inside "${1:-rc.local}"
+    fi
+    exec unshare --mount --net bash "$0" --inside "${1:-rc.local}"
 fi
 backend=$2
 script=$(cd "$(dirname "$0")/.." && pwd)/ipv6-pool.sh
@@ -13,6 +16,7 @@ IPV6_POOL_TEST_OD=$(command -v od)
 IPV6_POOL_TEST_IP=$(command -v ip)
 IPV6_POOL_TEST_MV=$(command -v mv)
 export IPV6_POOL_TEST_OD IPV6_POOL_TEST_IP IPV6_POOL_TEST_MV
+mount --make-rprivate /
 mount -t tmpfs tmpfs /etc
 mount -t tmpfs tmpfs /run
 mount -t tmpfs tmpfs /var/lib
@@ -187,7 +191,7 @@ fi
 if command -v ip6tables >/dev/null; then
     bash_bin=$(command -v bash)
     mkdir -p /run/ip6t-bin
-    for tool in bash ip flock awk grep od base64 tr chmod cp mv rm mkdir rmdir cat sleep ip6tables systemctl rc-update; do
+    for tool in bash ip flock awk grep od base64 tr chmod cp mv rm mkdir rmdir cat sleep uname ip6tables systemctl rc-update; do
         if tool_path=$(command -v "$tool" 2>/dev/null); then
             ln -sf "$tool_path" "/run/ip6t-bin/$tool"
         fi
@@ -225,7 +229,7 @@ fi
 if command -v jq >/dev/null; then
     bash_bin=$(command -v bash)
     mkdir -p /run/jq-bin
-    for tool in bash ip flock awk grep od base64 tr chmod cp mv rm mkdir rmdir cat sleep jq systemctl rc-update; do
+    for tool in bash ip flock awk grep od base64 tr chmod cp mv rm mkdir rmdir cat sleep uname jq systemctl rc-update; do
         if tool_path=$(command -v "$tool" 2>/dev/null); then
             ln -sf "$tool_path" "/run/jq-bin/$tool"
         fi
@@ -470,6 +474,20 @@ CURL
     [[ $(wc -l < "$state/ips.list") -eq 3 ]]
     run 5 > /run/removed
     rm -f /run/bin/curl /run/curl.mode /run/curl.first_new
+
+    # 启动期不兼容系统拦截检查：管道执行与旧版 iproute2。
+    if bash < "$script" > /run/rejected 2>&1; then fail 'Piped execution should fail at startup'; fi
+    grep -Fq '不支持通过管道直接执行' /run/rejected
+    cat > /run/bin/ip <<'OLDIP'
+#!/bin/sh
+if [ "$1" = '-V' ]; then printf '%s\n' 'ip utility, iproute2-ss111117'; exit 0; fi
+if [ "$1 $2" = 'addr help' ]; then printf '%s\n' 'Usage: ip addr add'; exit 0; fi
+exec "$IPV6_POOL_TEST_IP" "$@"
+OLDIP
+    chmod +x /run/bin/ip
+    if bash "$script" > /run/rejected 2>&1; then fail 'Old iproute2 should fail at startup'; fi
+    grep -Fq 'iproute2 版本过旧' /run/rejected
+    rm -f /run/bin/ip
 elif [[ $backend == systemd ]]; then
     ip -6 route replace default dev "$dev"
     touch /run/systemd.fail-reload
