@@ -790,8 +790,8 @@ remove_boot() {
 }
 
 decode_base64() {
-    local payload=${1//-/+}
-    payload=${payload//_/\/}
+    local slash=/ payload=${1//-/+}
+    payload=${payload//_/$slash}
     [[ $payload =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || return 1
     if [[ $payload != *=* ]]; then
         case $(("${#payload}" % 4)) in
