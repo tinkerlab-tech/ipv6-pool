@@ -887,7 +887,7 @@ append_link_parameter() {
 
 # 换掉连接地址时，保留原先隐式使用的 TLS 校验名称。
 preserve_tls_name() {
-    local host=$1 query='' name empty_sni replacement
+    local host=$1 query='' name empty_sni replacement q_before q_after
     if [[ $link_tail == *\?* ]]; then query=${link_tail#*\?}; fi
     if [[ $query =~ (^|\&)[Ss][Nn][Ii]=[^\&]+ ]]; then return 0; fi
 
@@ -896,14 +896,16 @@ preserve_tls_name() {
     if [[ $query =~ (^|\&)([Ss][Nn][Ii])=($|\&) ]]; then
         empty_sni=${BASH_REMATCH[0]}
         replacement="${BASH_REMATCH[1]}${BASH_REMATCH[2]}=$name${BASH_REMATCH[3]}"
-        link_tail="${link_tail%%\?*}?${query/"$empty_sni"/"$replacement"}"
+        q_before=${query%%"$empty_sni"*}
+        q_after=${query#*"$empty_sni"}
+        link_tail="${link_tail%%\?*}?${q_before}${replacement}${q_after}"
     else
         append_link_parameter sni "$name"
     fi
 }
 
 parse_link() {
-    local link=$1 body authority endpoint host after expanded query='' security='' ports old_parameter orig_port mport_raw vmess_meta vmess_add vmess_net vmess_port
+    local link=$1 body authority endpoint host after expanded query='' security='' ports old_parameter q_before q_after orig_port mport_raw vmess_meta vmess_add vmess_net vmess_port
     link_error='' link_host='' link_udp_ports=()
     link_scheme=${link%%://*}
     body=${link#*://}
@@ -1042,7 +1044,9 @@ parse_link() {
                 link_port=${link_port%%[,-]*}
                 if [[ $query =~ (^|\&)mport=[^\&]* ]]; then
                     old_parameter=${BASH_REMATCH[0]}
-                    link_tail="${link_tail%%\?*}?${query/"$old_parameter"/"${BASH_REMATCH[1]}mport=$ports"}"
+                    q_before=${query%%"$old_parameter"*}
+                    q_after=${query#*"$old_parameter"}
+                    link_tail="${link_tail%%\?*}?${q_before}${BASH_REMATCH[1]}mport=${ports}${q_after}"
                 else
                     append_link_parameter mport "$ports"
                 fi

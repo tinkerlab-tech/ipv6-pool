@@ -113,7 +113,9 @@ for index in 0 1; do
     address=${old[index]}
     [[ $address == 2402:1920:0000:0000:* ]]
     ip -o -6 addr show dev "$dev" to "$address/128" | grep -E 'deprecated .*preferred_lft 0(sec)?' >/dev/null
-    [[ ${links[index]} == "${original/"[2400::1]"/"[$address]"}-v6-0$((index + 1))" ]]
+    orig_before=${original%%'[2400::1]'*}
+    orig_after=${original#*'[2400::1]'}
+    [[ ${links[index]} == "${orig_before}[$address]${orig_after}-v6-0$((index + 1))" ]]
 done
 test_ip "$native" 128
 
