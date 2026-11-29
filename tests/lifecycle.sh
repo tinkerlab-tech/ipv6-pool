@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # 通过独立的网络与挂载命名空间测试，宿主网络、启动配置和状态目录不参与。
-set -euo pipefail
+set -eEuo pipefail
 export LC_ALL=C
 trap 'printf "LIFECYCLE_FAIL line=%s rc=%s cmd=%s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 if [[ ${1:-} != --inside ]]; then
     (( EUID == 0 )) || { printf '%s\n' 'Run with sudo.' >&2; exit 1; }
     if unshare --help 2>&1 | grep -Fq -- '--propagation'; then
-        exec unshare --mount --net --propagation private bash "$0" --inside "${1:-rc.local}"
+        unshare --mount --net --propagation private -- bash "$0" --inside "${1:-rc.local}"
+    else
+        unshare --mount --net -- bash "$0" --inside "${1:-rc.local}"
     fi
-    exec unshare --mount --net bash "$0" --inside "${1:-rc.local}"
+    exit 0
 fi
 backend=$2
 script=$(cd "$(dirname "$0")/.." && pwd)/ipv6-pool.sh
@@ -183,12 +185,14 @@ grep -Fxq '8443' "$state/udp-ports.list"
 grep -Fxq '443' "$state/udp-ports.list"
 grep -Fxq '5000-6000' "$state/udp-ports.list"
 if command -v nft >/dev/null; then
-    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 8443 dnat to'
-    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 443 dnat to'
-    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 5000-6000 dnat to'
+    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
+    grep -Fq 'udp dport 8443 dnat to' <<< "$nft_rules"
+    grep -Fq 'udp dport 443 dnat to' <<< "$nft_rules"
+    grep -Fq 'udp dport 5000-6000 dnat to' <<< "$nft_rules"
     nft delete table ip6 ipv6_pool_udp
     "$state/ipv6-pool.sh" --restore
-    nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 5000-6000 dnat to'
+    nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
+    grep -Fq 'udp dport 5000-6000 dnat to' <<< "$nft_rules"
 fi
 if command -v ip6tables >/dev/null; then
     bash_bin=$(command -v bash)
@@ -202,12 +206,14 @@ if command -v ip6tables >/dev/null; then
         PATH=/run/ip6t-bin "$bash_bin" "$script" > /run/reused 2>&1
     grep -Fxq '13411' "$state/udp-ports.list"
     ip6tables -t nat -C PREROUTING -j IPV6_POOL_UDP
-    ip6tables -t nat -S IPV6_POOL_UDP | grep -Fq -- '--dport 13411 -j DNAT'
-    ip6tables -t nat -S IPV6_POOL_UDP | grep -Fq -- '--dport 5000:6000 -j DNAT'
+    ip6t_rules=$(ip6tables -t nat -S IPV6_POOL_UDP)
+    grep -Fq -- '--dport 13411 -j DNAT' <<< "$ip6t_rules"
+    grep -Fq -- '--dport 5000:6000 -j DNAT' <<< "$ip6t_rules"
     rm -rf /run/ip6t-bin
     if command -v nft >/dev/null; then
         "$state/ipv6-pool.sh" --restore
-        nft -nn list table ip6 ipv6_pool_udp | grep -Fq 'udp dport 13411 dnat to'
+        nft_rules=$(nft -nn list table ip6 ipv6_pool_udp)
+        grep -Fq 'udp dport 13411 dnat to' <<< "$nft_rules"
         if ip6tables -t nat -S IPV6_POOL_UDP >/dev/null 2>&1; then fail 'Stale ip6tables chain survived nft restore'; fi
     fi
 fi

@@ -721,10 +721,10 @@ edit_rc_local() {
     # 保留旧文件权限和内容，在常见的末尾 exit 0 之前插入恢复命令。
     cp -p "$RC_LOCAL" "$RC_LOCAL.ipv6-pool.new" || return 1
     if awk -v action="$action" -v mark="$MARK" -v hook="$line" '
-        { rows[NR] = $0; if ($0 !~ /^[[:space:]]*(#.*)?$/) last = NR }
+        { rows[NR] = $0; if ($0 !~ /^[ \t]*(#.*)?$/) last = NR }
         END {
             before = NR + 1
-            if (last && rows[last] ~ /^[[:space:]]*exit[[:space:]]+0([[:space:]]*(#.*)?)?$/) before = last
+            if (last && rows[last] ~ /^[ \t]*exit[ \t]+0([ \t]*(#.*)?)?$/) before = last
             for (i = 1; i <= NR + 1; i++) {
                 if (action == "add" && i == before) { print mark; print hook }
                 if (action == "remove" && rows[i] == mark && rows[i+1] == hook) { i++; removed++; continue }
