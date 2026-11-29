@@ -42,6 +42,7 @@ declare -a pool=() next_pool=() dad_failed=() link_udp_ports=() udp_ports=()
 declare -A protected=() owned=() proofs=() wanted=() present=() live=() route_sources=() udp_port_set=()
 device='' prefix='' mask=''
 detected_dev='' detected_prefix='' detected_mask='' detected_ip='' detected_ip_raw='' detection_error='' link_error=''
+link_check_port='' link_check_proto=''
 address_snapshot='' routes='' boot_id=''
 binding_details='' binding_index='' binding_removed=0
 
@@ -906,7 +907,7 @@ preserve_tls_name() {
 
 parse_link() {
     local link=$1 body authority endpoint host after expanded query='' security='' ports old_parameter q_before q_after orig_port mport_raw vmess_meta vmess_add vmess_net vmess_port
-    link_error='' link_host='' link_udp_ports=()
+    link_error='' link_host='' link_udp_ports=() link_check_port='' link_check_proto=''
     link_scheme=${link%%://*}
     body=${link#*://}
     if [[ -z $link_scheme || $link == "$body" ]]; then
@@ -940,8 +941,12 @@ parse_link() {
             IFS='|' read -r vmess_add vmess_net vmess_port <<< "$vmess_meta"
             vmess_net=${vmess_net,,}
             link_host=$vmess_add
+            link_check_port=$vmess_port
             if [[ $vmess_net == kcp || $vmess_net == quic ]]; then
+                link_check_proto=udp
                 add_link_udp_ports "$vmess_port"
+            else
+                link_check_proto=tcp
             fi
             return 0
             ;;
@@ -1059,19 +1064,33 @@ parse_link() {
                     fi
                 fi
             fi
+            link_check_port=$((10#$link_port))
+            link_check_proto=udp
             preserve_tls_name "$host"
             ;;
         tuic)
+            link_check_port=$((10#$link_port))
+            link_check_proto=udp
             add_link_udp_ports "$link_port"
             preserve_tls_name "$host"
             ;;
         ss)
+            link_check_port=$((10#$link_port))
+            link_check_proto=both
             add_link_udp_ports "$link_port"
             ;;
-        anytls) preserve_tls_name "$host" ;;
+        anytls)
+            link_check_port=$((10#$link_port))
+            link_check_proto=tcp
+            preserve_tls_name "$host"
+            ;;
         trojan|vless)
+            link_check_port=$((10#$link_port))
             if [[ $query =~ (^|\&)[Tt][Yy][Pp][Ee]=([Kk][Cc][Pp]|[Qq][Uu][Ii][Cc])($|\&) ]]; then
+                link_check_proto=udp
                 add_link_udp_ports "$link_port"
+            else
+                link_check_proto=tcp
             fi
             if [[ $query =~ (^|\&)security=([^\&]*) ]]; then security=${BASH_REMATCH[2]}; fi
             if [[ ( $security == tls || $security == reality || ( $link_scheme == trojan && -z $security ) ) &&
@@ -1132,6 +1151,62 @@ warn_foreign_host() {
     fi
 }
 
+warn_listener_proto() {
+    local port=$1 proto=$2 hex_port want_state label _sl local_addr rem_addr state _rest
+    local v6_any=0 v6_specific=0 v4_listen=0
+    printf -v hex_port '%04X' "$port"
+    if [[ $proto == tcp ]]; then
+        want_state=0A
+        label=TCP
+    else
+        want_state=07
+        label=UDP
+    fi
+    if [[ -r /proc/net/${proto}6 ]]; then
+        while read -r _sl local_addr rem_addr state _rest; do
+            [[ $state == "$want_state" && $local_addr == *":$hex_port" ]] || continue
+            if [[ $proto == udp && $rem_addr != *:0000 ]]; then continue; fi
+            if [[ $local_addr == "00000000000000000000000000000000:$hex_port" ]]; then
+                v6_any=1
+                break
+            fi
+            if [[ $local_addr == 0000000000000000FFFF0000* || $local_addr == 00000000000000000000FFFF* ]]; then
+                v4_listen=1
+                continue
+            fi
+            v6_specific=1
+        done < "/proc/net/${proto}6"
+    fi
+    (( ! v6_any )) || return 0
+    if (( v6_specific )); then
+        info "提示：检测到端口 $port（$label）仅绑定了指定 IPv6，未监听通配符 ::，新生成的 IPv6 节点可能无法连接。如非刻意限制，请在面板/服务端将监听地址改为 :: 或留空。"
+        return 0
+    fi
+    if (( ! v4_listen )) && [[ -r /proc/net/$proto ]]; then
+        while read -r _sl local_addr rem_addr state _rest; do
+            [[ $state == "$want_state" && $local_addr == *":$hex_port" ]] || continue
+            if [[ $proto == udp && $rem_addr != *:0000 ]]; then continue; fi
+            v4_listen=1
+            break
+        done < "/proc/net/$proto"
+    fi
+    if (( v4_listen )); then
+        info "提示：检测到端口 $port（$label）当前仅监听 IPv4，未开启 IPv6 监听，新生成的 IPv6 节点将无法连接。请在面板/服务端将监听地址改为 :: 或留空（双栈）并重启节点服务。"
+    fi
+}
+
+warn_listener_ipv6() {
+    [[ ${link_check_port:-} =~ ^[1-9][0-9]{0,4}$ ]] || return 0
+    case ${link_check_proto:-} in
+        tcp) warn_listener_proto "$link_check_port" tcp ;;
+        udp) warn_listener_proto "$link_check_port" udp ;;
+        both)
+            warn_listener_proto "$link_check_port" tcp
+            warn_listener_proto "$link_check_port" udp
+            ;;
+    esac
+}
+
 read_node_link() {
     local link
     while read -r -p '粘贴一条原节点链接（回车取消）：' link; do
@@ -1141,6 +1216,7 @@ read_node_link() {
         [[ -n $link ]] || return 1
         if parse_link "$link"; then
             warn_foreign_host
+            warn_listener_ipv6
             return 0
         fi
         error "${link_error:-链接无效，请检查后重新粘贴。}"

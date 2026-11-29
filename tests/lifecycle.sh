@@ -233,6 +233,46 @@ expected = json.loads(sys.argv[3])
 expected.update(add=sys.argv[2], ps="a/b+c-v6-prod-v6-01", sni="example.test")
 assert actual == expected
 PY
+    python3 - "$native" <<'PY' &
+import socket, sys, time
+socks = []
+def add(family, kind, addr, dual=False):
+    s = socket.socket(family, kind)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if family == socket.AF_INET6 and dual:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    s.bind(addr)
+    if kind == socket.SOCK_STREAM:
+        s.listen(1)
+    socks.append(s)
+add(socket.AF_INET, socket.SOCK_STREAM, ("0.0.0.0", 18443))
+add(socket.AF_INET6, socket.SOCK_STREAM, (sys.argv[1], 18444))
+add(socket.AF_INET6, socket.SOCK_STREAM, ("::", 18445), dual=True)
+add(socket.AF_INET, socket.SOCK_DGRAM, ("0.0.0.0", 18446))
+add(socket.AF_INET6, socket.SOCK_DGRAM, ("::", 18447), dual=True)
+with open("/run/listen.ready", "w") as f:
+    f.write("ok\n")
+time.sleep(30)
+PY
+    listen_pid=$!
+    for _attempt in {1..30}; do
+        if [[ -e /run/listen.ready ]]; then break; fi
+        sleep 0.05
+    done
+    [[ -e /run/listen.ready ]]
+    run 2 'vless://b0e0796f-fb83-452b-9179-fecd0a5fb8a3@example.test:18443?security=tls#V4Only' 0 > /run/reused 2>&1
+    grep -Fq '端口 18443（TCP）当前仅监听 IPv4，未开启 IPv6 监听' /run/reused
+    run 2 'vless://b0e0796f-fb83-452b-9179-fecd0a5fb8a3@example.test:18444?security=tls#V6Single' 0 > /run/reused 2>&1
+    grep -Fq '端口 18444（TCP）仅绑定了指定 IPv6，未监听通配符 ::' /run/reused
+    run 2 'vless://b0e0796f-fb83-452b-9179-fecd0a5fb8a3@example.test:18445?security=tls#V6Any' 0 > /run/reused 2>&1
+    if grep -Fq '检测到端口 18445' /run/reused; then fail 'Unexpected warning for dual-stack TCP listener'; fi
+    run 2 'hy2://secret@example.test:18446?sni=example.test#U4Only' 0 > /run/reused 2>&1
+    grep -Fq '端口 18446（UDP）当前仅监听 IPv4，未开启 IPv6 监听' /run/reused
+    run 2 'hy2://secret@example.test:18447?sni=example.test#U6Any' 0 > /run/reused 2>&1
+    if grep -Fq '检测到端口 18447' /run/reused; then fail 'Unexpected warning for wildcard UDP listener'; fi
+    kill "$listen_pid" 2>/dev/null || :
+    wait "$listen_pid" 2>/dev/null || :
+    rm -f /run/listen.ready
 fi
 
 if command -v jq >/dev/null; then
