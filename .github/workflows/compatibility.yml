@@ -70,9 +70,14 @@ jobs:
                     printf "%s\n" "deb http://deb.debian.org/debian bullseye main" > /tmp/ipv6-pool.list
                     set -- "$@" -o Dir::Etc::sourcelist=/tmp/ipv6-pool.list -o Dir::Etc::sourceparts=-
                   fi
-                  apt-get "$@" -qq update
-                  DEBIAN_FRONTEND=noninteractive apt-get "$@" -yq install --no-install-recommends \
-                    bash iproute2 util-linux coreutils grep mawk diffutils python3 jq nftables iptables
+                  for attempt in 1 2 3 4; do
+                    if apt-get "$@" -qq update && DEBIAN_FRONTEND=noninteractive apt-get "$@" -yq install --no-install-recommends \
+                      bash iproute2 util-linux coreutils grep mawk diffutils python3 jq nftables iptables; then
+                      break
+                    fi
+                    [ "$attempt" -lt 4 ] || exit 1
+                    sleep $((attempt * 5))
+                  done
                   ;;
                 yum_c76)
                   rm -f /etc/yum.repos.d/CentOS-*.repo
